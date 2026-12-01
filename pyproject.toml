@@ -18,9 +18,9 @@ dependencies = ['fastcore', 'httpx']
 Repository = "https://github.com/AnswerDotAI/fastcaddy"
 Documentation = "https://AnswerDotAI.github.io/fastcaddy"
 
-[project.entry-points.nbdev]
-fastcaddy = "fastcaddy._modidx:d"
 
+[project.entry-points.fastship]
+fastcaddy = "fastcaddy._modidx:d"
 [tool.setuptools.dynamic]
 version = {attr = "fastcaddy.__version__"}
 
@@ -30,11 +30,17 @@ fastcaddy = ["caddy_schema.json"]
 [tool.setuptools.packages.find]
 include = ["fastcaddy"]
 
-[tool.nbdev]
-to_meta = ["export"]
-allowed_metadata_keys = ['solveit']
-allowed_cell_metadata_keys = ['solveit_ai']
-custom_sidebar = false
-
 [tool.chkstyle]
 skip_paths = ["_modidx.py"]
+
+[tool.fastship]
+to-meta = ["export"]
+allowed-metadata-keys = ['solveit']
+allowed-cell-metadata-keys = ['solveit_ai']
+math = "dollars"
+title = "fastcaddy"
+site-url = "https://AnswerDotAI.github.io/fastcaddy"
+description = "A simple python wrapper for using the Caddy API"
+open-graph = true
+twitter-card = true
+toc = true
