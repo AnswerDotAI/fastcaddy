@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 0.0.13
+
+### New Features
+
+- Add sticky cookie load-balancing policy to `proxy_handler` and `add_reverse_proxy` with subroute fallback when combined with header ([#18](https://github.com/AnswerDotAI/fastcaddy/issues/18))
+
+
 ## 0.0.12
 
 ### New Features
