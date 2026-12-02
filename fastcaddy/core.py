@@ -218,15 +218,22 @@ def encode_handler():
     return dict(handler='encode', encodings=enc, prefer=['zstd', 'gzip'])
 
 # %% #d1a22749
+def _cookie_policy(cookie):
+    if cookie is True: return {'policy': 'cookie'}
+    return {'policy': 'cookie', **(dict(name=cookie) if isinstance(cookie, str) else cookie)}
+
 def proxy_handler(
     *upstreams, # Upstream dial addresses, e.g. 'localhost:5001'
     st_delay='1m', # Keep streaming connections open this long across config reloads (None to disable)
-    header=None # Header whose value pins requests to one upstream
+    header=None, # Header whose value pins requests to one upstream
+    cookie:bool|str|dict=None # Sticky cookie policy (`True` for Caddy default `lb`, cookie name `str`, or policy `dict`)
 ):
     "A `reverse_proxy` handler dialing `upstreams`"
+    if header and cookie: raise ValueError("Caddy panics on cookie as header fallback; pass both to add_reverse_proxy")
     res = {"handler": "reverse_proxy", "upstreams": [{"dial": u} for u in upstreams]}
     if st_delay: res["stream_close_delay"] = st_delay
-    if header: res['load_balancing'] = {'selection_policy': {'policy':'header', 'field':header}}
+    if header: res['load_balancing'] = {'selection_policy': {'policy': 'header', 'field': header}}
+    elif cookie: res['load_balancing'] = {'selection_policy': _cookie_policy(cookie)}
     return res
 
 # %% #6e73c647
@@ -240,12 +247,22 @@ def del_id(id):
     while has_id(id): _req(xdelete, get_id(id))
 
 # %% #f3b95e5e
-def add_reverse_proxy(from_host, to_url, st_delay='1m', encode:bool=True, header=None):
+def add_reverse_proxy(
+    from_host, # Hostname to match and use as route `@id`
+    to_url, # Upstream address or list of addresses, e.g. 'localhost:5001'
+    st_delay='1m', # Keep streaming connections open this long across config reloads (None to disable)
+    encode:bool=True, # Compress responses with zstd or gzip?
+    header=None, # Header whose value pins requests to one upstream
+    cookie:bool|str|dict=None # Sticky cookie policy for requests, or fallback when `header` is absent
+):
     "Create (or replace) a route reverse-proxying `from_host` to `to_url`, tagged with `@id` `from_host`"
     if has_id(from_host): del_id(from_host)
-    res = []
-    if encode: res.append(encode_handler())
-    res.append(proxy_handler(*listify(to_url), st_delay=st_delay, header=header))
+    res, ups = [encode_handler()] if encode else [], listify(to_url)
+    if header and cookie:
+        hdr_rt = {'match': [{'header': {header: ['*']}}], 'handle': [proxy_handler(*ups, st_delay=st_delay, header=header)]}
+        ck_rt = {'handle': [proxy_handler(*ups, st_delay=st_delay, cookie=cookie)]}
+        res.append({'handler': 'subroute', 'routes': [hdr_rt, ck_rt]})
+    else: res.append(proxy_handler(*ups, st_delay=st_delay, header=header, cookie=cookie))
     add_route({ "handle": res, "match": [{"host": [from_host]}], "@id": from_host, "terminal": True })
 
 # %% #78f094d5
