@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 0.0.14
+
+### New Features
+
+- Fix plain HTTP on port 443, replace routes in place, add rollback, and catch silent config mistakes ([#19](https://github.com/AnswerDotAI/fastcaddy/pull/19)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.0.13
 
 ### New Features
