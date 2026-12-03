@@ -198,7 +198,7 @@ If all went well, you should see output like this:
 
 We will now show how to set up caddy as a reverse proxy for hosts added dynamically.
 
-fastcaddy talks to caddy's admin API, and config set that way is *ephemeral*: it doesn't survive a caddy restart. So the recommended pattern is a setup script that runs on every deploy (e.g. from systemd): call [`reset()`](https://AnswerDotAI.github.io/fastcaddy/core.html#reset), then the functions below for everything you host. Each function is safe to re-run -- routes are tagged with predictable `@id`s (the hostname, or `wildcard-{domain}`), and re-adding one replaces it rather than duplicating it -- so the script is the single source of truth for your routing config.
+fastcaddy talks to caddy's admin API, and config set that way is *ephemeral*: it doesn't survive a caddy restart. So the recommended pattern is a setup script that runs on every deploy (e.g. from systemd) wrapped in `with rollback():`: call [`reset()`](https://AnswerDotAI.github.io/fastcaddy/core.html#reset), then the functions below for everything you host. Each function is safe to re-run -- routes are tagged with predictable `@id`s (the hostname, or `wildcard-{domain}`), and re-adding one replaces it in place rather than duplicating it -- so the script is the single source of truth for your routing config.
 
 ### Initial setup
 

@@ -6,33 +6,32 @@ Docs: https://AnswerDotAI.github.io/fastcaddy/core.md"""
 
 # %% auto #0
 __all__ = ['admin_url', 'automation_path', 'srvs_path', 'rts_path', 'get_id', 'get_path', 'gid', 'has_id', 'gcfg', 'has_path',
-           'pid', 'pcfg', 'reset', 'nested_setdict', 'path2keys', 'keys2path', 'nested_setcfg', 'init_path',
+           'pid', 'pcfg', 'reset', 'rollback', 'nested_setdict', 'path2keys', 'keys2path', 'nested_setcfg', 'init_path',
            'get_acme_config', 'add_tls_internal_config', 'add_acme_config', 'caddy_docs', 'get_schema', 'search_schema',
            'init_routes', 'setup_pki_trust', 'setup_caddy', 'encode_handler', 'proxy_handler', 'add_route', 'del_id',
            'add_reverse_proxy', 'add_on_demand_tls', 'add_wildcard_route', 'add_sub_route', 'add_sub_reverse_proxy']
 
 # %% #4efe69d2
 import os, httpx, json
+from contextlib import contextmanager
 from fastcore.utils import *
-from httpx import HTTPStatusError, ConnectError, get as xget, delete as xdelete
+from httpx import HTTPStatusError, ConnectError, get as xget
 from typing import Sequence
 
 # %% #7a064803
 admin_url = os.environ.get('CADDY_ADMIN', 'http://localhost:2019')
 
 # %% #b4b503f6
+def _norm_path(p): return f"/{p.strip('/')}/" if p and p.strip('/') else '/'
+
 def get_id(path):
     "Get an ID full URL from a path"
-    if path[0]!='/': path = '/'+path
-    if path[-1]!='/': path = path+'/'
-    return f'{admin_url}/id{path}'
+    return f"{admin_url.rstrip('/')}/id{_norm_path(path)}"
 
 # %% #baad1fbf
 def get_path(path):
     "Get a config full URL from a path"
-    if path[0]!='/': path = '/'+path
-    if path[-1]!='/': path = path+'/'
-    return f'{admin_url}/config{path}'
+    return f"{admin_url.rstrip('/')}/config{_norm_path(path)}"
 
 # %% #9c89064b
 def _req(f, url, **kw):
@@ -48,6 +47,9 @@ def _req(f, url, **kw):
         if msg: e.add_note(f"Error: '{msg}'")
         raise
     return response
+
+# %% #66506b2c
+def _send(url, d, method): return _req(getattr(httpx, method), url, **({} if method=='delete' else dict(json=obj2dict(d)))).text or None
 
 # %% #a991407f
 def gid(path='/'):
@@ -75,19 +77,29 @@ def has_path(path):
 # %% #c25a2e11
 def pid(d, path='/', method='post'):
     "Put/post config `d` to the object whose `@id` matches `path`"
-    f = getattr(httpx, method)
-    return _req(f, get_id(path), json=obj2dict(d)).text or None
+    return _send(get_id(path), d, method)
 
 # %% #41e5f6ee
 def pcfg(d, path='/', method='post'):
     "Put/post config `d` at `path`"
-    f = getattr(httpx, method)
-    return _req(f, get_path(path), json=obj2dict(d)).text or None
+    return _send(get_path(path), d, method)
 
 # %% #421d4ed3
-def reset():
-    "Erase the entire caddy config"
-    return pcfg({})
+def reset(keep_admin:bool=True):
+    "Erase the caddy config, preserving `admin` by default"
+    cfg = gcfg() if keep_admin else None
+    admin = cfg.get('admin') if isinstance(cfg, dict) else None
+    return pcfg({'admin': admin} if admin is not None else {})
+
+# %% #44bfd8ad
+@contextmanager
+def rollback():
+    "Restore the prior Caddy config if an exception occurs inside the block"
+    prev = gcfg() or {}
+    try: yield prev
+    except BaseException:
+        pcfg(prev)
+        raise
 
 # %% #51350dcd
 def nested_setdict(sd, value, *keys):
@@ -100,7 +112,7 @@ def nested_setdict(sd, value, *keys):
 # %% #5690527d
 def path2keys(path):
     "Split `path` by '/' into a list"
-    return path.strip('/').split('/')
+    return [k for k in path.strip('/').split('/') if k]
 
 # %% #e8a5fd7b
 def keys2path(*keys):
@@ -110,7 +122,7 @@ def keys2path(*keys):
 # %% #a4213aca
 def nested_setcfg(value, *keys):
     "Set `value` at the path `keys` in the live caddy config"
-    d = nested_setdict(gcfg(), value, *keys)
+    d = nested_setdict(gcfg() or {}, value, *keys)
     return pcfg(d)
 
 # %% #c00a6147
@@ -118,29 +130,43 @@ def init_path(path):
     "Create `path` (and any missing parents) as an empty object, if not already present"
     if not has_path(path): pcfg({}, path, method='put')
 
+# %% #8fc213f0
+def _chk_host(h, name='host'):
+    if not isinstance(h, str) or not h or '://' in h or '/' in h or any(c.isspace() for c in h):
+        raise ValueError(f"`{name}` must be a bare hostname, got {h!r}")
+
 # %% #692a979c
 automation_path = '/apps/tls/automation'
 def get_acme_config(token):
     "An ACME issuer config using cloudflare DNS challenges with `token`"
+    if not isinstance(token, str) or not token.strip(): raise ValueError("`cf_token` is required and cannot be blank for ACME config")
     prov = { "provider": { "name": "cloudflare", "api_token": token } }
     return { "module": "acme", "challenges": { "dns": prov } }
 
+def _set_tls_policy(policy):
+    if has_path(automation_path):
+        auto = obj2dict(gcfg(automation_path))
+        pols = auto.get('policies') or []
+        if pols and pols[0] == policy: return
+        if auto: raise ValueError("TLS automation is already configured differently -- call `reset()` first")
+    init_path(automation_path)
+    pcfg([policy], automation_path+'/policies')
+
 # %% #f6a4a122
 def add_tls_internal_config():
-    "Set up a TLS automation policy using caddy's internal CA, if no automation config exists yet"
-    if has_path(automation_path): return
-    init_path(automation_path)
-    pcfg([{"issuers": [{"module": "internal"}]}], automation_path+'/policies')
+    "Set up a TLS automation policy using caddy's internal CA (no-op if already identical)"
+    _set_tls_policy({"issuers": [{"module": "internal"}]})
 
 # %% #3d726b65
 def add_acme_config(cf_token, subjects=None):
-    "Set up a TLS automation policy using ACME with cloudflare DNS challenges, if no automation config exists yet"
-    if has_path(automation_path): return
-    if not cf_token: raise ValueError("`cf_token` is required for ACME config")
-    init_path(automation_path)
+    "Set up a TLS automation policy using ACME with cloudflare DNS challenges (no-op if already identical)"
     policy = {'issuers': [get_acme_config(cf_token)]}
-    if subjects: policy['subjects'] = subjects
-    pcfg([policy], automation_path+'/policies')
+    if subjects is not None:
+        subs = listify(subjects)
+        if not subs: raise ValueError("`subjects` cannot be empty; omit it to match all domains")
+        for s in subs: _chk_host(s, 'subject')
+        policy['subjects'] = subs
+    _set_tls_policy(policy)
 
 # %% #d1459604
 _caddy_docs = None
@@ -184,10 +210,10 @@ rts_path = srvs_path+'/srv0/routes'
 
 # %% #1c24566f
 def init_routes():
-    "Create the basic http server config (`srv0` on ports 80/443), if no servers exist yet"
+    "Create the basic http server config (`srv0` on port 443), if no servers exist yet"
     if has_path(srvs_path): return
     init_path(srvs_path)
-    ir = dict(listen=[':80', ':443'], routes=[], protocols=['h1', 'h2'])
+    ir = dict(listen=[':443'], routes=[], protocols=['h1', 'h2'])
     pcfg(ir, f"{srvs_path}/srv0")
 
 # %% #cce1f220
@@ -206,6 +232,7 @@ def setup_caddy(
     subjects=None # Subject names to restrict ACME cert issuance to
 ):
     "Create TLS automation config and the http server skeleton"
+    if local and (cf_token is not None or subjects is not None): raise ValueError("`cf_token` and `subjects` cannot be used with `local=True`")
     if local: add_tls_internal_config()
     else: add_acme_config(cf_token, subjects=subjects)
     setup_pki_trust(install_trust)
@@ -229,6 +256,8 @@ def proxy_handler(
     cookie:bool|str|dict=None # Sticky cookie policy (`True` for Caddy default `lb`, cookie name `str`, or policy `dict`)
 ):
     "A `reverse_proxy` handler dialing `upstreams`"
+    if not upstreams: raise ValueError("At least one upstream is required")
+    if any(not isinstance(u, str) or '://' in u for u in upstreams): raise ValueError(f"Upstreams must be `host:port` strings, not URLs: {upstreams!r}")
     if header and cookie: raise ValueError("Caddy panics on cookie as header fallback; pass both to add_reverse_proxy")
     res = {"handler": "reverse_proxy", "upstreams": [{"dial": u} for u in upstreams]}
     if st_delay: res["stream_close_delay"] = st_delay
@@ -239,12 +268,13 @@ def proxy_handler(
 # %% #6e73c647
 def add_route(route):
     "Append `route` to `srv0`'s route list"
+    if not has_path(rts_path): raise ValueError("No server routes configured -- call `setup_caddy()` or `init_routes()` first")
     return pcfg(route, rts_path)
 
 # %% #edbda1de
 def del_id(id):
     "Delete every config object whose `@id` matches `id` (e.g. a host)"
-    while has_id(id): _req(xdelete, get_id(id))
+    while has_id(id): pid(None, id, method='delete')
 
 # %% #f3b95e5e
 def add_reverse_proxy(
@@ -255,46 +285,60 @@ def add_reverse_proxy(
     header=None, # Header whose value pins requests to one upstream
     cookie:bool|str|dict=None # Sticky cookie policy for requests, or fallback when `header` is absent
 ):
-    "Create (or replace) a route reverse-proxying `from_host` to `to_url`, tagged with `@id` `from_host`"
-    if has_id(from_host): del_id(from_host)
+    "Create (or replace in place) a route reverse-proxying `from_host` to `to_url`, tagged with `@id` `from_host`"
+    _chk_host(from_host, 'from_host')
     res, ups = [encode_handler()] if encode else [], listify(to_url)
     if header and cookie:
         hdr_rt = {'match': [{'header': {header: ['*']}}], 'handle': [proxy_handler(*ups, st_delay=st_delay, header=header)]}
         ck_rt = {'handle': [proxy_handler(*ups, st_delay=st_delay, cookie=cookie)]}
         res.append({'handler': 'subroute', 'routes': [hdr_rt, ck_rt]})
     else: res.append(proxy_handler(*ups, st_delay=st_delay, header=header, cookie=cookie))
-    add_route({ "handle": res, "match": [{"host": [from_host]}], "@id": from_host, "terminal": True })
+    route = { "handle": res, "match": [{"host": [from_host]}], "@id": from_host, "terminal": True }
+    if has_id(from_host): pid(route, from_host, method='patch')
+    else: add_route(route)
 
 # %% #78f094d5
 def add_on_demand_tls(endpoint):
     "Enable on-demand TLS, asking `endpoint` for permission before each cert is issued"
+    policies_path = automation_path+'/policies'
+    od_policy = {"on_demand": True, "issuers": [{"module": "acme"}]}
+    policies = obj2dict(gcfg(policies_path)) if has_path(policies_path) else None
+    if policies is not None and any(isinstance(o, dict) and not o.get('on_demand') and not o.get('subjects') for o in policies):
+        raise ValueError("Existing TLS policy has no `subjects` restriction; pass `subjects=...` to `setup_caddy()` first")
     init_path(automation_path)
     od_path = automation_path+'/on_demand'
     od = {"permission": {"module": "http", "endpoint": endpoint}}
     pcfg(od, od_path, method='patch' if has_path(od_path) else 'put')
-    policies_path = automation_path+'/policies'
-    od_policy = {"on_demand": True, "issuers": [{"module": "acme"}]}
-    if not has_path(policies_path): pcfg([od_policy], policies_path, method='put')
-    else:
-        policies = obj2dict(gcfg(policies_path))
-        if not any(isinstance(o, dict) and o.get('on_demand') for o in policies):
-            policies.append(od_policy)
-            pcfg(policies, policies_path, method='patch')
+    if policies is None: pcfg([od_policy], policies_path, method='put')
+    elif not any(isinstance(o, dict) and o.get('on_demand') for o in policies):
+        policies.append(od_policy)
+        pcfg(policies, policies_path, method='patch')
 
 # %% #d21091ad
 def add_wildcard_route(domain):
     "Add a route matching `*.{domain}` (tagged `wildcard-{domain}`) for subroutes; no-op if it already exists"
+    _chk_host(domain, 'domain')
+    if domain.startswith('*'): raise ValueError(f"Pass bare domain without '*.', got {domain!r}")
     wid = f"wildcard-{domain}"
     if has_id(wid): return
+    policies_path = automation_path+'/policies'
+    if has_path(policies_path):
+        pols = [o for o in obj2dict(gcfg(policies_path)) if isinstance(o, dict) and not o.get('on_demand')]
+        wc = f"*.{domain}"
+        if not any(not o.get('subjects') or wc in o['subjects'] for o in pols):
+            raise ValueError(f"{wc!r} is not covered by TLS automation `subjects`; include {wc!r} in `setup_caddy(..., subjects=...)`")
     add_route({"match": [{"host": [f"*.{domain}"]}], "handle": [{"handler": "subroute", "routes": []}], "@id": wid, "terminal": True})
 
 # %% #48b382a9
 def add_sub_route(domain, route):
-    "Append `route` to `domain`'s wildcard subroute list, replacing any existing route with the same `@id`"
+    "Append `route` to `domain`'s wildcard subroute list, replacing any existing route with the same `@id` in place"
     wid = f"wildcard-{domain}"
     if not has_id(wid): raise ValueError(f"No wildcard route for {domain} -- call `add_wildcard_route` first")
     rid = route.get('@id')
-    if rid and has_id(rid): del_id(rid)
+    if rid and has_id(rid):
+        subs = gid(f"{wid}/handle/0/routes")
+        if any(isinstance(r, dict) and r.get('@id') == rid for r in subs): return pid(route, rid, method='patch')
+        del_id(rid)
     pid([route], f"{wid}/handle/0/routes/...")
 
 # %% #b30a11df
@@ -307,9 +351,10 @@ def add_sub_reverse_proxy(
     encode:bool=True # Compress responses?
 ):
     "Create (or replace) a reverse proxy to `{subdomain}.{domain}` inside `domain`'s wildcard route"
+    if not isinstance(subdomain, str) or not subdomain or '.' in subdomain or '*' in subdomain:
+        raise ValueError(f"`subdomain` must be a single label, got {subdomain!r}")
+    ports = listify(port)
     route_id = f"{subdomain}.{domain}"
-    if isinstance(port, (int,str)): port = [port]
-    res = []
-    if encode: res.append(encode_handler())
-    res.append(proxy_handler(*[f"{host}:{p}" for p in port], st_delay=st_delay))
+    res = [encode_handler()] if encode else []
+    res.append(proxy_handler(*[f"{host}:{p}" for p in ports], st_delay=st_delay))
     add_sub_route(domain, {"@id": route_id, "match": [{"host": [route_id]}], "handle": res})
