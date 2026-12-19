@@ -4,7 +4,6 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "fastcaddy"
-dynamic = ["version"]
 description = "A simple python wrapper for using the Caddy API"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -13,6 +12,7 @@ authors = [{name = "Jeremy Howard", email = "github@jhoward.fastmail.fm"}]
 keywords = ['nbdev', 'jupyter', 'notebook', 'python']
 classifiers = ["Natural Language :: English", "Intended Audience :: Developers", "Development Status :: 3 - Alpha", "Programming Language :: Python :: 3", "Programming Language :: Python :: 3 :: Only"]
 dependencies = ['fastcore', 'httpx']
+version = "0.0.15"
 
 [project.urls]
 Repository = "https://github.com/AnswerDotAI/fastcaddy"
@@ -21,9 +21,6 @@ Documentation = "https://AnswerDotAI.github.io/fastcaddy"
 
 [project.entry-points.fastship]
 fastcaddy = "fastcaddy._modidx:d"
-[tool.setuptools.dynamic]
-version = {attr = "fastcaddy.__version__"}
-
 [tool.setuptools.package-data]
 fastcaddy = ["caddy_schema.json"]
 
