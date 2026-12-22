@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 0.0.15
+
+### Bug Fixes
+
+- Stop treating Caddy ID lookup errors as missing routes ([#20](https://github.com/AnswerDotAI/fastcaddy/pull/20)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.0.14
 
 ### New Features
