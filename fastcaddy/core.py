@@ -59,11 +59,14 @@ def gid(path='/'):
     return dict2obj(_req('get', get_id(path)).json())
 
 # %% #ac40f2d8
+def _lookup_id(path):
+    try: return gid(path)
+    except HTTPStatusError as e:
+        if e.response.status_code != 404: raise
+
 def has_id(id):
     "Check if `id` is set up"
-    try: gid(id)
-    except HTTPStatusError: return False
-    return True
+    return _lookup_id(id) is not None
 
 # %% #7ca93d12
 def gcfg(path='/'):
@@ -273,6 +276,10 @@ def del_id(id):
     while has_id(id): pid(None, id, method='delete')
 
 # %% #f3b95e5e
+def _proxy_route(name, handler, encode):
+    handlers = [encode_handler(), handler] if encode else [handler]
+    return {"@id": name, "match": [{"host": [name]}], "handle": handlers}
+
 def add_reverse_proxy(
     from_host, # Hostname to match and use as route `@id`
     to_url, # Upstream address or list of addresses, e.g. 'localhost:5001'
@@ -283,14 +290,13 @@ def add_reverse_proxy(
 ):
     "Create (or replace in place) a route reverse-proxying `from_host` to `to_url`, tagged with `@id` `from_host`"
     _chk_host(from_host, 'from_host')
-    res = [encode_handler()] if encode else []
     proxy = partial(proxy_handler, *listify(to_url), st_delay=st_delay)
     if header and cookie:
         hdr_rt = {'match': [{'header': {header: ['*']}}], 'handle': [proxy(header=header)]}
         ck_rt = {'handle': [proxy(cookie=cookie)]}
-        res.append({'handler': 'subroute', 'routes': [hdr_rt, ck_rt]})
-    else: res.append(proxy(header=header, cookie=cookie))
-    route = { "handle": res, "match": [{"host": [from_host]}], "@id": from_host, "terminal": True }
+        handler = {'handler': 'subroute', 'routes': [hdr_rt, ck_rt]}
+    else: handler = proxy(header=header, cookie=cookie)
+    route = _proxy_route(from_host, handler, encode) | {"terminal": True}
     if has_id(from_host): pid(route, from_host, method='patch')
     else: add_route(route)
 
@@ -326,13 +332,12 @@ def add_wildcard_route(domain):
 def add_sub_route(domain, route):
     "Append `route` to `domain`'s wildcard subroute list, replacing any existing route with the same `@id` in place"
     path = f"wildcard-{domain}/handle/0/routes"
-    try: subs = gid(path)
-    except HTTPStatusError as e: raise ValueError(f"No wildcard route for {domain} -- call `add_wildcard_route` first") from e
-    rid = route.get('@id')
-    if rid:
+    subs = _lookup_id(path)
+    if subs is None: raise ValueError(f"No wildcard route for {domain} -- call `add_wildcard_route` first")
+    if rid := route.get('@id'):
         if any(isinstance(r, dict) and r.get('@id') == rid for r in subs): return pid(route, rid, method='patch')
         del_id(rid)
-    pid([route], f"{path}/...")
+    pid(route, path)
 
 # %% #b30a11df
 def add_sub_reverse_proxy(
@@ -346,8 +351,5 @@ def add_sub_reverse_proxy(
     "Create (or replace) a reverse proxy to `{subdomain}.{domain}` inside `domain`'s wildcard route"
     if not isinstance(subdomain, str) or not subdomain or '.' in subdomain or '*' in subdomain:
         raise ValueError(f"`subdomain` must be a single label, got {subdomain!r}")
-    ports = listify(port)
-    route_id = f"{subdomain}.{domain}"
-    res = [encode_handler()] if encode else []
-    res.append(proxy_handler(*[f"{host}:{p}" for p in ports], st_delay=st_delay))
-    add_sub_route(domain, {"@id": route_id, "match": [{"host": [route_id]}], "handle": res})
+    proxy = proxy_handler(*(f"{host}:{p}" for p in listify(port)), st_delay=st_delay)
+    add_sub_route(domain, _proxy_route(f"{subdomain}.{domain}", proxy, encode))
