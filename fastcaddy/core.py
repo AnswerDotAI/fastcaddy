@@ -314,8 +314,8 @@ def add_on_demand_tls(endpoint):
     elif not any(isinstance(o, dict) and o.get('on_demand') for o in policies): pcfg(policy, _policies_path)
 
 # %% #d21091ad
-def add_wildcard_route(domain):
-    "Add a route matching `*.{domain}` (tagged `wildcard-{domain}`) for subroutes; no-op if it already exists"
+def add_wildcard_route(domain, routes=()):
+    "Create `wildcard-{domain}` matching `*.{domain}` with initial subroutes `routes`. Leave existing wildcards unchanged."
     _chk_host(domain, 'domain')
     if domain.startswith('*'): raise ValueError(f"Pass bare domain without '*.', got {domain!r}")
     wid = f"wildcard-{domain}"
@@ -326,7 +326,7 @@ def add_wildcard_route(domain):
         pols = (o for o in policies if isinstance(o, dict) and not o.get('on_demand'))
         if not any(not o.get('subjects') or wc in o['subjects'] for o in pols):
             raise ValueError(f"{wc!r} is not covered by TLS automation `subjects`; include {wc!r} in `setup_caddy(..., subjects=...)`")
-    add_route({"match": [{"host": [wc]}], "handle": [{"handler": "subroute", "routes": []}], "@id": wid, "terminal": True})
+    add_route({"match": [{"host": [wc]}], "handle": [{"handler": "subroute", "routes": routes}], "@id": wid, "terminal": True})
 
 # %% #48b382a9
 def add_sub_route(domain, route):
