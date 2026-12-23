@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 0.0.16
+
+### New Features
+
+- Create wildcard routes with their initial subroutes ([#21](https://github.com/AnswerDotAI/fastcaddy/pull/21)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.0.15
 
 ### Bug Fixes
