@@ -231,8 +231,9 @@ def setup_caddy(
     subjects=None # Subject names to restrict ACME cert issuance to
 ):
     "Create TLS automation config and the http server skeleton"
-    if local and (cf_token is not None or subjects is not None): raise ValueError("`cf_token` and `subjects` cannot be used with `local=True`")
-    if local: add_tls_internal_config()
+    if local:
+        if cf_token is not None or subjects is not None: raise ValueError("`cf_token` and `subjects` cannot be used with `local=True`")
+        add_tls_internal_config()
     else: add_acme_config(cf_token, subjects=subjects)
     setup_pki_trust(install_trust)
     init_routes()
