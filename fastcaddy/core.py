@@ -245,9 +245,13 @@ def encode_handler():
     return dict(handler='encode', encodings=enc, prefer=['zstd', 'gzip'])
 
 # %% #d1a22749
-def _cookie_policy(cookie):
-    if cookie is True: return {'policy': 'cookie'}
-    return {'policy': 'cookie', **(dict(name=cookie) if isinstance(cookie, str) else cookie)}
+def _selection_policy(header, cookie):
+    if header and cookie: raise ValueError("Caddy panics on cookie as header fallback; pass both to add_reverse_proxy")
+    if header: return dict(policy='header', field=header)
+    if not cookie: return
+    if cookie is True: cookie = {}
+    elif isinstance(cookie, str): cookie = dict(name=cookie)
+    return {'policy': 'cookie', **cookie}
 
 def proxy_handler(
     *upstreams, # Upstream dial addresses, e.g. 'localhost:5001'
@@ -258,11 +262,9 @@ def proxy_handler(
     "A `reverse_proxy` handler dialing `upstreams`"
     if not upstreams: raise ValueError("At least one upstream is required")
     if any(not isinstance(u, str) or '://' in u for u in upstreams): raise ValueError(f"Upstreams must be `host:port` strings, not URLs: {upstreams!r}")
-    if header and cookie: raise ValueError("Caddy panics on cookie as header fallback; pass both to add_reverse_proxy")
     res = {"handler": "reverse_proxy", "upstreams": [{"dial": u} for u in upstreams]}
     if st_delay: res["stream_close_delay"] = st_delay
-    if header: res['load_balancing'] = {'selection_policy': {'policy': 'header', 'field': header}}
-    elif cookie: res['load_balancing'] = {'selection_policy': _cookie_policy(cookie)}
+    if policy := _selection_policy(header, cookie): res['load_balancing'] = {'selection_policy': policy}
     return res
 
 # %% #6e73c647
