@@ -8,8 +8,9 @@ Docs: https://AnswerDotAI.github.io/fastcaddy/core.md"""
 __all__ = ['admin_url', 'automation_path', 'srvs_path', 'rts_path', 'get_id', 'get_path', 'gid', 'has_id', 'gcfg', 'has_path',
            'pid', 'pcfg', 'reset', 'rollback', 'nested_setdict', 'path2keys', 'keys2path', 'nested_setcfg', 'init_path',
            'get_acme_config', 'add_tls_internal_config', 'add_acme_config', 'caddy_docs', 'get_schema', 'search_schema',
-           'init_routes', 'setup_pki_trust', 'setup_caddy', 'encode_handler', 'proxy_handler', 'add_route', 'del_id',
-           'add_reverse_proxy', 'add_on_demand_tls', 'add_wildcard_route', 'add_sub_route', 'add_sub_reverse_proxy']
+           'init_routes', 'setup_pki_trust', 'setup_caddy', 'encode_handler', 'proxy_handler', 'host_route',
+           'add_route', 'del_id', 'add_reverse_proxy', 'add_on_demand_tls', 'add_wildcard_route', 'add_sub_route',
+           'add_sub_reverse_proxy']
 
 # %% #4efe69d2
 import os, httpx
@@ -153,29 +154,32 @@ def get_acme_config(token):
     prov = { "provider": { "name": "cloudflare", "api_token": token } }
     return { "module": "acme", "challenges": { "dns": prov } }
 
-def _set_tls_policy(policy):
+def _set_tls_policies(policies):
     auto = _cfg(automation_path)
     if auto:
-        pols = auto.get('policies')
-        if pols and pols[0] == policy: return
+        if auto.get('policies', [])[:len(policies)] == policies: return
         raise ValueError("TLS automation is already configured differently -- call `reset()` first")
-    pcfg([policy], _policies_path, method='put')
+    pcfg(policies, _policies_path, method='put')
 
 # %% #f6a4a122
 def add_tls_internal_config():
     "Set up a TLS automation policy using caddy's internal CA (no-op if already identical)"
-    _set_tls_policy({"issuers": [{"module": "internal"}]})
+    _set_tls_policies([{"issuers": [{"module": "internal"}]}])
 
 # %% #3d726b65
-def add_acme_config(cf_token, subjects=None):
-    "Set up a TLS automation policy using ACME with cloudflare DNS challenges (no-op if already identical)"
+def add_acme_config(cf_token, subjects=None, http_fallback=False):
+    "Use Cloudflare DNS challenges for `subjects`, optionally using HTTP for other hosts"
     policy = {'issuers': [get_acme_config(cf_token)]}
     if subjects is not None:
         subs = listify(subjects)
         if not subs: raise ValueError("`subjects` cannot be empty; omit it to match all domains")
         for s in subs: _chk_host(s, 'subject')
         policy['subjects'] = subs
-    _set_tls_policy(policy)
+    policies = [policy]
+    if http_fallback:
+        if subjects is None: raise ValueError("HTTP fallback requires DNS subjects")
+        policies.append({'issuers': [{'module': 'acme'}]})
+    _set_tls_policies(policies)
 
 # %% #d1459604
 @cache
@@ -228,13 +232,14 @@ def setup_caddy(
     cf_token=None, # Cloudflare API token (required unless `local`)
     local:bool=False, # Use caddy's internal CA instead of ACME (for local dev)
     install_trust:bool=None, # Install the local CA into the system trust store?
-    subjects=None # Subject names to restrict ACME cert issuance to
+    subjects=None, # Subject names to restrict ACME cert issuance to
+    http_fallback:bool=False # Use default ACME challenges outside the DNS subjects?
 ):
     "Create TLS automation config and the http server skeleton"
     if local:
-        if cf_token is not None or subjects is not None: raise ValueError("`cf_token` and `subjects` cannot be used with `local=True`")
+        if cf_token is not None or subjects is not None or http_fallback: raise ValueError("ACME options cannot be used with `local=True`")
         add_tls_internal_config()
-    else: add_acme_config(cf_token, subjects=subjects)
+    else: add_acme_config(cf_token, subjects=subjects, http_fallback=http_fallback)
     setup_pki_trust(install_trust)
     init_routes()
 
@@ -267,6 +272,21 @@ def proxy_handler(
     if policy := _selection_policy(header, cookie): res['load_balancing'] = {'selection_policy': policy}
     return res
 
+# %% #ba758483
+def host_route(
+    host, # Hostname to match and use as the route ID
+    *handlers, # Caddy handlers in request order
+    exclude=None, # Path pattern or patterns to skip
+    terminal:bool=True # Stop matching routes after this one?
+):
+    "Build a route for `host` without changing Caddy's configuration"
+    _chk_host(host, 'host')
+    match = {'host': [host]}
+    if exclude: match['not'] = [{'path': listify(exclude)}]
+    route = {'@id': host, 'match': [match], 'handle': list(handlers)}
+    if terminal: route['terminal'] = True
+    return route
+
 # %% #6e73c647
 def add_route(route):
     "Append `route` to `srv0`'s route list"
@@ -279,9 +299,7 @@ def del_id(id):
     while has_id(id): pid(None, id, method='delete')
 
 # %% #f3b95e5e
-def _proxy_route(name, handler, encode):
-    handlers = [encode_handler(), handler] if encode else [handler]
-    return {"@id": name, "match": [{"host": [name]}], "handle": handlers}
+def _proxy_handlers(handler, encode): return [encode_handler(), handler] if encode else [handler]
 
 def add_reverse_proxy(
     from_host, # Hostname to match and use as route `@id`
@@ -292,14 +310,13 @@ def add_reverse_proxy(
     cookie:bool|str|dict=None # Sticky cookie policy for requests, or fallback when `header` is absent
 ):
     "Create (or replace in place) a route reverse-proxying `from_host` to `to_url`, tagged with `@id` `from_host`"
-    _chk_host(from_host, 'from_host')
     proxy = partial(proxy_handler, *listify(to_url), st_delay=st_delay)
     if header and cookie:
         hdr_rt = {'match': [{'header': {header: ['*']}}], 'handle': [proxy(header=header)]}
         ck_rt = {'handle': [proxy(cookie=cookie)]}
         handler = {'handler': 'subroute', 'routes': [hdr_rt, ck_rt]}
     else: handler = proxy(header=header, cookie=cookie)
-    route = _proxy_route(from_host, handler, encode) | {"terminal": True}
+    route = host_route(from_host, *_proxy_handlers(handler, encode))
     if has_id(from_host): pid(route, from_host, method='patch')
     else: add_route(route)
 
@@ -329,7 +346,7 @@ def add_wildcard_route(domain, routes=()):
         pols = (o for o in policies if isinstance(o, dict) and not o.get('on_demand'))
         if not any(not o.get('subjects') or wc in o['subjects'] for o in pols):
             raise ValueError(f"{wc!r} is not covered by TLS automation `subjects`; include {wc!r} in `setup_caddy(..., subjects=...)`")
-    add_route({"match": [{"host": [wc]}], "handle": [{"handler": "subroute", "routes": routes}], "@id": wid, "terminal": True})
+    add_route(host_route(wc, dict(handler='subroute', routes=routes)) | {'@id': wid})
 
 # %% #48b382a9
 def add_sub_route(domain, route):
@@ -355,4 +372,4 @@ def add_sub_reverse_proxy(
     if not isinstance(subdomain, str) or not subdomain or '.' in subdomain or '*' in subdomain:
         raise ValueError(f"`subdomain` must be a single label, got {subdomain!r}")
     proxy = proxy_handler(*(f"{host}:{p}" for p in listify(port)), st_delay=st_delay)
-    add_sub_route(domain, _proxy_route(f"{subdomain}.{domain}", proxy, encode))
+    add_sub_route(domain, host_route(f"{subdomain}.{domain}", *_proxy_handlers(proxy, encode), terminal=False))
