@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 0.0.17
+
+### New Features
+
+- Build host routes and configure a fallback for wildcard DNS challenges ([#22](https://github.com/AnswerDotAI/fastcaddy/pull/22)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.0.16
 
 ### New Features
