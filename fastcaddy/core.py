@@ -77,7 +77,10 @@ def gcfg(path='/'):
 # %% #a4a2a609
 def _cfg(path):
     try: return gcfg(path)
-    except HTTPStatusError: return None
+    except HTTPStatusError as e:
+        if e.response.status_code != 400: raise
+        msg = e.response.text
+        if 'invalid traversal path' not in msg and 'array index out of bounds' not in msg: raise
 
 def has_path(path):
     "Check if any config exists at `path`"
