@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 0.0.18
+
+### Bug Fixes
+
+- Propagate Caddy configuration errors instead of reporting missing paths ([#23](https://github.com/AnswerDotAI/fastcaddy/pull/23)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.0.17
 
 ### New Features
